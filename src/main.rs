@@ -1,5 +1,5 @@
 mod include;
-mod create;
+mod make;
 mod extract;
 mod config;
 mod util;
@@ -7,11 +7,9 @@ mod keys;
 mod tools_aes;
 
 use clap::Parser;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::fs::{self, File};
 
-use crate::config::{COMPRESSION_TYPE, PART_SIZE};
-use crate::create::{create, create_main};
+use crate::make::{make};
 use crate::extract::extract_file;
 use crate::tools_aes::unpack_aes;
 
@@ -31,24 +29,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = args.output;
     println!("Output: {}", output);
 
-    let mut file = File::open(&input)?;
+    let file = File::open(&input)?;
 
-    if args.command == "create" {
-        println!("[i] Creating firmware from desc {} -> {}...", input, output);
+    if args.command == "make" {
+        println!("[i] Making firmware from desc {} -> {}...", input, output);
         let desc = fs::read_to_string(input)?;
-        create(desc, output)?;
-
-        println!("\nDone !!")
-    }
-    else if args.command == "make_main" {
-        println!("[i] Making MAIN from {} -> {}, using config setting...", input, output);
-        let mut data = Vec::new();
-        file.read_to_end(&mut data)?;
-
-        let main = create_main(data, COMPRESSION_TYPE, PART_SIZE)?;
-
-        let mut out_file = OpenOptions::new().truncate(true).write(true).create(true).open(&output)?;
-        out_file.write_all(&main)?;
+        make(desc, output)?;
 
         println!("\nDone !!")
     }

@@ -29,7 +29,7 @@ pub struct ModuleEntry {
     pub force_update_flag: u8,     //if not 0x00, force the update and also "Scheduling Format HDD"
     pub id_bytes: [u8; 6],
     pub size: u32,
-    pub data_checksum: u32,         //checksum of the entrys' DATA
+    pub data_checksum: u32,        //checksum of the entrys' DATA
     pub flags: [u8; 4],            //last byte denotes compression type in some firmwares, see CompressionType
     pub entry_checksum: u32,       //checksum of THIS header entry (all previous 44 bytes)
 }
@@ -54,11 +54,11 @@ impl ModuleEntry {
 // --- MAIN LIST ---
 #[derive(BinRead, BinWrite)]
 pub struct MainListHeader {
-    //pub checksum: u32,                 //checksum of whole list excluding this field (EXCLUDED FOR WRITE PURPOSES)
-    pub unk: u32,                          //seems to be always 1
-    pub list_size: u32,                 //size of the entire list, including the entries AND this header
+    pub checksum: u32,            //checksum of whole list excluding this field
+    pub unk: u32,                 //seems to be always 1
+    pub list_size: u32,           //size of the entire list, including the entries AND this header
     pub decompressed_part_size: u32,    
-    pub compression_type: u32,         //see CompressionType
+    pub compression_type: u32,    //see CompressionType
     #[br(count = (list_size - 20)/8)] pub entries: Vec<MainListEntry>,
 }
 impl MainListHeader {
@@ -70,7 +70,7 @@ impl MainListHeader {
 #[derive(BinRead, BinWrite)]
 pub struct MainListEntry {
     pub size: u32,
-    pub checksum: u32, //checksum of this MAIN entrys' data
+    pub checksum: u32,              //checksum of this MAIN entrys' data
 }
 
 // --- COMPR FILE --- 
@@ -79,17 +79,17 @@ pub const FOOTER_MAGIC: &[u8; 8] = b"EXTRFOOT";
 
 #[derive(BinRead, BinWrite)]
 pub struct CompressedFileHeader {
-    pub magic_bytes: [u8; 8],      // EXTRHEAD
-    pub unk_string: [u8; 4],       // "DRV " ?
-    pub compressed_flag: u16,  // checks for 1 here, else -> "Error! Not compress"
-    pub compression_type: u16,  // see CompressionType. GzipAndLzss is not used in this context.
-    pub dest_size: u32,         // decompressed size
+    pub magic_bytes: [u8; 8],       // EXTRHEAD
+    pub unk_string: [u8; 4],        // "DRV " ?
+    pub compressed_flag: u16,       // checks for 1 here, else -> "Error! Not compress"
+    pub compression_type: u16,      // see CompressionType. GzipAndLzss is not used in this context.
+    pub dest_size: u32,             // decompressed size
     pub dest_address: u32,
-    pub src_size: u32,          // compressed size
+    pub src_size: u32,              // compressed size
     pub src_address: u32,
-    pub footer_offset: u32,    // offset to footer, with magic bytes "EXTRFOOT". it aligns data to 8 bytes for encryption.
+    pub footer_offset: u32,         // offset to footer, with magic bytes "EXTRFOOT". it aligns data to 8 bytes for encryption.
     pub unk: u32,
-    pub checksum: u32,         // adler32 calculated every checksum_skip bytes of decompressed data
+    pub checksum: u32,              // adler32 calculated every checksum_skip bytes of decompressed data
     pub checksum_skip: u32,
     pub unused: [u8; 16],
 }

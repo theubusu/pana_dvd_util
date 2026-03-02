@@ -56,7 +56,6 @@ pub fn extract_file(file: File, out_dir: String) -> Result<(), Box<dyn std::erro
 
     let mut modules: Vec<ModuleEntry> = Vec::new();
     let mut modules_ser: Vec<Module> = Vec::new();
-    let mut main_info: Option<MainInfo> = None;
 
     for i in 0..128 {
         let entry: ModuleEntry = list_reader.read_le()?;
@@ -95,7 +94,7 @@ pub fn extract_file(file: File, out_dir: String) -> Result<(), Box<dyn std::erro
         if entry.name() == "MAIN" {
             //do main extraction
             println!("- Extracting MAIN...");
-            main_info = Some(extract_main(module_data, key, out_path)?);
+            extract_main(module_data, key, out_path)?;
         } else {
             //normal save
             let mut out_file = OpenOptions::new().write(true).create(true).open(out_path)?;
@@ -120,7 +119,6 @@ pub fn extract_file(file: File, out_dir: String) -> Result<(), Box<dyn std::erro
 
     let json_data = Root {
         enc_key: hex::encode_upper(key),
-        main_info: main_info,
         modules: modules_ser,
     };
 
@@ -132,16 +130,15 @@ pub fn extract_file(file: File, out_dir: String) -> Result<(), Box<dyn std::erro
     Ok(())
 } 
 
-fn extract_main(data: Vec<u8>, key: [u8; 8], out_path: PathBuf) -> Result<MainInfo, Box<dyn std::error::Error>> {
+fn extract_main(data: Vec<u8>, key: [u8; 8], out_path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let mut reader = Cursor::new(data);
 
-    let exp_chk: u32 = reader.read_le()?;
     let main_list_hdr: MainListHeader = reader.read_le()?;
 
     let hdr_b = binstruct_to_vec(&main_list_hdr)?;
-    let hdr_chk = adler32(&hdr_b.as_slice());
-    println!("[MAIN_HDR] Checksum - Calc: {:x}, Expect: {:x}", hdr_chk, exp_chk);
-    if hdr_chk != exp_chk  {
+    let hdr_chk = adler32(&&hdr_b.as_slice()[4..]);
+    println!("[MAIN_HDR] Checksum - Calc: {:x}, Expect: {:x}", hdr_chk, main_list_hdr.checksum);
+    if hdr_chk != main_list_hdr.checksum  {
         return Err("Invalid MAIN header checksum!".into());
     }
     println!("[MAIN_HDR] Checksum OK!");
@@ -178,12 +175,7 @@ fn extract_main(data: Vec<u8>, key: [u8; 8], out_path: PathBuf) -> Result<MainIn
         main_out_file.write_all(&decompressed_data)?;
     }
     
-    let main_info = MainInfo {
-        part_size: main_list_hdr.decompressed_part_size,
-        compression_type: main_list_hdr.compression_type as u8,
-    };
-
-    Ok(main_info)
+    Ok(())
 }
 
 fn decompress_data(data: &[u8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {

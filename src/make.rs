@@ -9,14 +9,16 @@ use crate::util::common::{binstruct_to_vec, str_to_padded_array};
 use crate::util::crypto::encrypt_data;
 use crate::util::chksum::adler32_w_skip;
 use crate::util::serialize::*;
+use lzs::{IOSimpleWriter, Lzs, SliceReader};
 
 fn round_align(n: u64) -> u64 {
     ((n + DATA_ALIGN_SIZE - 1) / DATA_ALIGN_SIZE) * DATA_ALIGN_SIZE
 }
 
-pub fn create(desc: String, out_path: String) -> Result<(), Box<dyn std::error::Error>> {
+pub fn make(desc: String, out_path: String) -> Result<(), Box<dyn std::error::Error>> {
     let desc: Root = serde_json::from_str(&desc)?;
 
+    println!("Encryption key: {}", desc.enc_key);
     let key_bytes = hex::decode(desc.enc_key)?;
     let key: [u8; 8] = key_bytes.as_slice().try_into().expect("invalid encryption key!");
 
@@ -38,7 +40,7 @@ pub fn create(desc: String, out_path: String) -> Result<(), Box<dyn std::error::
 
         if module.name == "MAIN" {
             println!("[+] Creating MAIN...");
-            mod_data = create_main(mod_data, CompressionType::from(module.compr_flag as u16), PART_SIZE)?;
+            mod_data = make_main(mod_data, CompressionType::from(module.compr_flag as u16), MAIN_PART_SIZE, key)?;
 
             //checksum is of finished main data
             data_checksum = adler32(&mod_data.as_slice());
@@ -85,6 +87,9 @@ pub fn create(desc: String, out_path: String) -> Result<(), Box<dyn std::error::
         offset += round_align(size as u64);
     }
 
+    //to make sure last module is aligned as well
+    out_file.set_len(offset)?;
+
     println!();
 
     //write header and list
@@ -92,7 +97,7 @@ pub fn create(desc: String, out_path: String) -> Result<(), Box<dyn std::error::
 
     let mut header = Header {
         magic_bytes:    *HEADER_MAGIC,
-        junk:           [0xFF; 31],
+        junk:           *HEADER_FILL,
         encrypt_flag:   0x01,
         checksum:       0, //calc after
     };
@@ -116,7 +121,7 @@ pub fn create(desc: String, out_path: String) -> Result<(), Box<dyn std::error::
 }
 
 //CREATE MAIN
-pub fn create_main(data: Vec<u8>, compression_type: CompressionType, split_part_size: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub fn make_main(data: Vec<u8>, compression_type: CompressionType, split_part_size: usize, key: [u8; 8]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut reader = Cursor::new(data);
     
     //process start
@@ -137,7 +142,8 @@ pub fn create_main(data: Vec<u8>, compression_type: CompressionType, split_part_
 
         let mut out_data;
         if compression_type == CompressionType::GzipAndLzss {
-            unimplemented!()
+            let comp_lzss = compress_part(data.to_vec(), CompressionType::Lzss, None)?;
+            out_data = compress_part(comp_lzss, CompressionType::Gzip, Some(format!("bank.rom.in{}.s", main_i)))?;
         } else {
             out_data = compress_part(data.to_vec(), compression_type, Some(format!("bank.rom.in{}.s", main_i)))?;
         }
@@ -147,14 +153,14 @@ pub fn create_main(data: Vec<u8>, compression_type: CompressionType, split_part_
 
         println!("- Encrypting...");
         //encrypt part
-        if part_size > ENCRYPTION_SIZE {
-            let first_encrypted = encrypt_data(&out_data[..ENCRYPTION_SIZE], &ENCRYPTION_KEY);
-            out_data[..ENCRYPTION_SIZE].copy_from_slice(&first_encrypted);
+        if part_size > MAIN_ENCRYPTION_SIZE {
+            let first_encrypted = encrypt_data(&out_data[..MAIN_ENCRYPTION_SIZE], &key);
+            out_data[..MAIN_ENCRYPTION_SIZE].copy_from_slice(&first_encrypted);
 
-            let last_encrypted = encrypt_data(&out_data[part_size - ENCRYPTION_SIZE..], &ENCRYPTION_KEY);
-            out_data[part_size - ENCRYPTION_SIZE..].copy_from_slice(&last_encrypted);
+            let last_encrypted = encrypt_data(&out_data[part_size - MAIN_ENCRYPTION_SIZE..], &key);
+            out_data[part_size - MAIN_ENCRYPTION_SIZE..].copy_from_slice(&last_encrypted);
         } else {
-            let encrypted = encrypt_data(&out_data[ENCRYPTION_SIZE..], &ENCRYPTION_KEY);
+            let encrypted = encrypt_data(&out_data[MAIN_ENCRYPTION_SIZE..], &key);
             out_data.copy_from_slice(&encrypted);
         }
 
@@ -176,7 +182,8 @@ pub fn create_main(data: Vec<u8>, compression_type: CompressionType, split_part_
     let list_size = 20 + (main_list_entries.len() * 8);
     println!("- List size: {}", list_size);
 
-    let header = MainListHeader {
+    let mut header = MainListHeader {
+        checksum:               0, //calc later
         unk:                    1,
         list_size:              list_size as u32,
         decompressed_part_size: split_part_size as u32,
@@ -184,27 +191,20 @@ pub fn create_main(data: Vec<u8>, compression_type: CompressionType, split_part_
         entries:                main_list_entries,
     };
 
-    //hacks
-    let mut header_writer = Cursor::new(Vec::new());
-    header.write_le(&mut header_writer)?;
-    let header_bytes = header_writer.get_ref().as_slice();
-    //
-
-    let header_checksum = adler32(&header_bytes);
-    println!("- List checksum: {:x}", header_checksum);
+    let list_checksum = adler32(&&binstruct_to_vec(&header)?.as_slice()[4..]); //hax
+    println!("- List checksum: {:x}\n", list_checksum);
+    header.checksum = list_checksum;
 
     let mut out_writer = Cursor::new(Vec::new());
 
     println!("\n[MAIN] WRITING MAIN...");
-    //write all
-    out_writer.write_all(&header_checksum.to_le_bytes())?;
-    out_writer.write_all(&header_bytes)?;
+    header.write_le(&mut out_writer)?;
     for (i, part) in parts.iter().enumerate() {
         println!("- Writing part {}", i + 1);
         out_writer.write_all(part)?;
     }
     
-    Ok(out_writer.get_ref().to_vec())
+    Ok(out_writer.into_inner())
 }
 
 fn compress_part(data: Vec<u8>, compression_type: CompressionType, filename: Option<String>)  -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -216,21 +216,22 @@ fn compress_part(data: Vec<u8>, compression_type: CompressionType, filename: Opt
     println!("[COMP] Init checksum: {:x}", init_checksum);
 
     //2.compress data
-    let compressed_data;
+    let mut compressed_data: Vec<u8> = Vec::new();
     if compression_type == CompressionType::Gzip {
         println!("[COMP] Compressing GZIP...");  
         let mut gz = if let Some(filename) = filename {
             println!("[COMP] GZIP filename: {}", filename);
-            GzBuilder::new().filename(filename).operating_system(3).write(Vec::new(), Compression::default())
+            GzBuilder::new().filename(filename).operating_system(3).write(Vec::new(), Compression::new(9))
         } else {
-            GzBuilder::new().write(Vec::new(), Compression::default())
+            GzBuilder::new().write(Vec::new(), Compression::new(9))
         };
 
         gz.write_all(&data)?;
         compressed_data = gz.finish()?;
     }
     else if compression_type == CompressionType::Lzss {
-        unimplemented!()
+        println!("[COMP] Compressing LZSS...");  
+        Lzs::new(0x00).compress(SliceReader::new(&data), IOSimpleWriter::new(&mut compressed_data))?;
     }
     else if compression_type == CompressionType::None {
         println!("[COMP] Not compressing...");
@@ -284,7 +285,7 @@ fn compress_part(data: Vec<u8>, compression_type: CompressionType, filename: Opt
     out_writer.write(&compressed_data)?;
     out_writer.write(&footer)?;
 
-    let out = out_writer.get_ref().to_vec();
+    let out = out_writer.into_inner();
     
     Ok(out)
 }
